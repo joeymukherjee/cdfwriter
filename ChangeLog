@@ -1,3 +1,5 @@
+1.2.4 - Fixed for duplicate times
+1.2.3 - Fixed filename time prefix to be the one that matched two of three times from first, middle, or end
 1.2.2 - Fixed bug when adding a constant without everything filled
 1.2.1 - Adding multiple files when having a boundary
 1.2 - Added getitem/setitem for interacting directly with vars and new timing name option

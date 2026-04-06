@@ -5,6 +5,9 @@
    * - Version Number
      - Release Date
      - Changes Made
+   * - 1.2.4
+     - April 6, 2025
+     - Fixed for duplicate times
    * - 1.1.0
      - March 6, 2025
      - Changes to be more inline with PEP8
