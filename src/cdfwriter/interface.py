@@ -253,6 +253,8 @@ class CDFWriter(object):
         if not isinstance(name, str):
             raise TypeError('name parameter must be a str')
 
+        dupe = next((d for d in self._variables if d['name'] == name), None)
+        assert dupe == None, f"{name} has already been defined!"
         self._variables.append(
             {
                 'name': name,
@@ -385,6 +387,8 @@ class CDFWriter(object):
         if not isinstance(name, str):
             raise TypeError('name parameter must be a str')
 
+        dupe = next((d for d in self._constants if d['name'] == name), None)
+        assert dupe == None
         self._constants.append({'name': name, 'dataType': data_type, 'sizes': sizes})
 
     # Add data to an already defined constant to the CDF
@@ -466,7 +470,10 @@ class CDFWriter(object):
             )
             if constant['name'] in self._variable_attrs:
                 for name, value in self._variable_attrs[constant['name']].items():
-                    self._cdf[constant['name']].attrs[name] = value
+                    if value is not None:
+                       self._cdf[constant['name']].attrs[name] = value
+                    else:
+                       print (f"{name} has no value set for constant {constant['name']}!")
             if constant['name'] in self._constant_data:
                 self._cdf[constant['name']] = self._constant_data[constant['name']][0]
 
@@ -618,12 +625,26 @@ class CDFWriter(object):
         self.add_global_attribute('Data_version', "v" + self._version)
         self.add_global_attribute('Logical_source', self._prefix)
 
+# in some cases, the first time is not the best time to use since it is before the start of 
+# every other time.  In these cases, we need to make sure the first time is the best time to use.
+
+        time_prefix = self._first_time.strftime(self._file_naming_convention)
+        times = self._data [self._timing_variable_name]
+# TODO - do this more generically?
+
+        if self._file_naming_convention == '%Y%m%d':
+           # make sure our time_prefix is the same for the last time and middle time
+           last_time_prefix = times[-1].strftime(self._file_naming_convention)
+           middle_time_prefix = times[len(times)// 2].strftime(self._file_naming_convention)
+           if time_prefix != last_time_prefix or time_prefix != middle_time_prefix:
+              if middle_time_prefix == last_time_prefix:
+                 time_prefix = last_time_prefix  # if the middle and last are equal use that, otherwise leave alone
+
         if self._first_time is not None:
             new_filename = self._prefix + '_' \
-                           + self._first_time.strftime(self._file_naming_convention) \
+                           + time_prefix \
                            + '_v' + self._version + '.cdf'
-            self.add_global_attribute('Logical_file_id', self._prefix + '_' \
-                                    + self._first_time.strftime(self._file_naming_convention))
+            self.add_global_attribute('Logical_file_id', self._prefix + '_' + time_prefix)
         else:
             new_filename = self._prefix + '_v' + self._version + '.cdf'
 
@@ -642,17 +663,38 @@ class CDFWriter(object):
               cdf_new = pycdf.CDF(self._cdf_temp_name)
               cdf_new.readonly(False)
               if self._data:
-                 epochs_combined = np.concatenate ((cdf_old [self._timing_variable_name], self._data[self._timing_variable_name]), axis=0)
-                 sorted_epochs_combined = np.argsort (epochs_combined, axis=0)
+                 old_times = [np.datetime64 (x) for x in cdf_old[self._timing_variable_name]]
+                 times = [np.datetime64 (x) for x in times]
+                 epochs_combined = np.concatenate((old_times, times), axis=0)
+                 sort_idx = np.argsort(epochs_combined)
+                 epochs_sorted = epochs_combined[sort_idx]
+
+# OLD DATA is used instead of NEW
+#                 _, unique_idx = np.unique(epochs_sorted, return_index=True)
+#                 keep_idx = sort_idx[unique_idx]
+
+# NEW DATA is used instead of OLD
+                 _, unique_idx = np.unique(epochs_sorted[::-1], return_index=True)
+                 keep_idx = sort_idx[len(sort_idx) - 1 - unique_idx]
+
                  for variable in self._variables:
-                     # TODO - we need to merge this data in...
-                     if variable['name'] in self._data:
-                         try:
-                             data_combined = np.concatenate ((cdf_old [variable['name']], self._data[variable['name']]), axis=0)
-                             cdf_new [variable['name']] = data_combined [sorted_epochs_combined]
-                         except ValueError as err_str:
-                             print("Can't add data ", self._data[variable['name']], \
-                                   "to variable", variable['name'], err_str)
+                     if not variable['variance']:   # only merge time varying variables
+                        continue
+                     name = variable['name']
+
+                     if name not in self._data:
+                        continue
+
+                     try:
+                         data_combined = np.concatenate((cdf_old[name], self._data[name]), axis=0)
+                         # Apply merge index
+                         cdf_new[name] = data_combined[keep_idx]
+
+                     except ValueError as err:
+                         print("Can't add data ", self._data[name], \
+                                   "to variable", name, err)
+                     cdf_new[self._timing_variable_name] = epochs_combined[keep_idx]
+
               cdf_old.close()
               cdf_new.close()
            else:
@@ -881,7 +923,7 @@ class CDFWriter(object):
     def add_support_variable_attributes(self, variable_name,
                                         short_description='',
                                         long_description='', units_string=' ',
-                                        format_string='', validmin=None,
+                                        format_string=None, validmin=None,
                                         validmax=None, lablaxis=' ',
                                         si_conversion=' > ', scale_type='linear',
                                         add_fill=False, fill_val=None, other_attrs={}):
@@ -908,7 +950,8 @@ class CDFWriter(object):
             Use a blank character, rather than "None" or "unitless",
             for variables that have no units (e.g., a ratio).
         format_string : str, optional
-            The output format used when extracting data values (default is empty string).
+            The output format used when extracting data values (default is
+            None which means it will be left out).
 
             The magnitude and the number of significant figures needed
             should be carefully considered, with respect to the values
@@ -943,7 +986,8 @@ class CDFWriter(object):
         if len(units_string) == 0:
             units_string = 'unitless'
         self.add_variable_attribute("UNITS", variable_name, units_string)
-        self.add_variable_attribute("FORMAT", variable_name, format_string)
+        if format_string is not None:
+           self.add_variable_attribute("FORMAT", variable_name, format_string)
         self.add_variable_attribute("CATDESC", variable_name, long_description)
         self.add_variable_attribute("VAR_TYPE", variable_name, "support_data")
         self.add_variable_attribute("SI_CONVERSION", variable_name, si_conversion)
@@ -976,7 +1020,7 @@ class CDFWriter(object):
 # -----------------------------------------------------------------------------------------
     def add_plot_variable_attributes(self, variable_name, short_description='',
                                      long_description='', display_type='',
-                                     units_string=' ', format_string='',
+                                     units_string=' ', format_string=None,
                                      lablaxis='', data_type=None, validmin=None,
                                      validmax=None, scale_type='linear',
                                      add_fill=True, fill_val=None, other_attrs={}):
@@ -1014,7 +1058,7 @@ class CDFWriter(object):
             variables that have no units (e.g., a ratio or a direction cosine).
         format_string : str, optional
             The output format used when extracting data values
-            (default is empty string).
+            (default is None which means FORMAT will be left out).
 
             The magnitude and the number of significant figures needed should
             be carefully considered, with respect to the values of validmin
@@ -1079,7 +1123,8 @@ class CDFWriter(object):
             self.add_variable_attribute("FILLVAL", variable_name, fill_val)
         self.add_variable_attribute("SCALETYP", variable_name, scale_type)
         self.add_variable_attribute("UNITS", variable_name, units_string)
-        self.add_variable_attribute("FORMAT", variable_name, format_string)
+        if format_string is not None:
+           self.add_variable_attribute("FORMAT", variable_name, format_string)
         self.add_variable_attribute("CATDESC", variable_name, long_description)
         self.add_variable_attribute("VAR_TYPE", variable_name, "data")
         self.add_variable_attribute("DISPLAY_TYPE", variable_name, display_type)

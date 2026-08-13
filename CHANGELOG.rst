@@ -5,6 +5,12 @@
    * - Version Number
      - Release Date
      - Changes Made
+   * - 1.2.5
+     - August 13, 2026
+     - Changed for FORMAT to be left off if format_string is not given
+   * - 1.2.4
+     - April 6, 2025
+     - Fixed for duplicate times
    * - 1.1.0
      - March 6, 2025
      - Changes to be more inline with PEP8
