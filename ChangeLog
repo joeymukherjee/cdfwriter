@@ -1,3 +1,4 @@
+1.2.6 - Fixed bug when tring to use get_last_filenames
 1.2.5 - Changed FORMAT to leave it off if no format string is given
 1.2.4 - Fixed for duplicate times
 1.2.3 - Fixed filename time prefix to be the one that matched two of three times from first, middle, or end

@@ -5,6 +5,9 @@
    * - Version Number
      - Release Date
      - Changes Made
+   * - 1.2.6
+     - August 31, 2026
+     - Fixed for using get_last_filenames
    * - 1.2.5
      - August 13, 2026
      - Changed for FORMAT to be left off if format_string is not given
