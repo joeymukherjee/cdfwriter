@@ -704,7 +704,7 @@ class CDFWriter(object):
         if not self._data:
             os.unlink(full_path_final_cdf)
         else:
-            self._last_cdf_filenames.append (new_filename)
+            self._last_cdf_filenames.append (full_path_final_cdf)
 
         self._data = {}
         self._first_time = None
