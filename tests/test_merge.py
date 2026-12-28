@@ -11,7 +11,7 @@ START = datetime.datetime(2025, 1, 1)
 
 
 def write_cdf(path, seconds, signal, pitch=None, fill=None, include_signal=True,
-              pitch_type=pycdf.const.CDF_REAL8, calibration=None):
+              pitch_type=pycdf.const.CDF_REAL8, calibration=None, energy=None):
     writer = CDFWriter("test", str(path))
     writer.set_file_naming_convention("%Y%m%d")
     writer.set_merge_if_exists(True)
@@ -31,6 +31,9 @@ def write_cdf(path, seconds, signal, pitch=None, fill=None, include_signal=True,
         writer.add_variable("calibration", pycdf.const.CDF_REAL8, variance=False)
         if calibration != "missing":
             writer.add_variable_data("calibration", calibration, True)
+    if energy is not None:
+        writer.add_constant("energy", pycdf.const.CDF_REAL8, [2])
+        writer.add_constant_data("energy", energy)
     writer.close()
 
 
@@ -135,3 +138,35 @@ def test_missing_static_data_preserves_original_file(tmp_path):
         write_cdf(tmp_path, [1, 2], [3, 4], [[5, 6], [7, 8]], -999,
                   calibration="missing")
     assert path.read_bytes() == original
+
+
+@pytest.mark.parametrize(
+    "old_value,new_value,name",
+    [({"energy": [10, 20]}, {"energy": [10, 30]}, "energy"),
+     ({"calibration": 42}, {"calibration": 43}, "calibration")],
+)
+def test_changed_static_data_rejected_when_old_records_remain(
+        tmp_path, old_value, new_value, name):
+    write_cdf(tmp_path, [0, 1], [1, 2], **old_value)
+    path = tmp_path / "test_20250101_v0.0.0.cdf"
+    original = path.read_bytes()
+    with pytest.raises(ValueError, match="non-record-varying.*" + name):
+        write_cdf(tmp_path, [1, 2], [3, 4], **new_value)
+    assert path.read_bytes() == original
+
+
+def test_unchanged_static_data_allows_retained_old_records(tmp_path):
+    write_cdf(tmp_path, [0, 1], [1, 2], energy=[10, 20], calibration=float("nan"))
+    write_cdf(tmp_path, [1, 2], [3, 4], energy=[10, 20], calibration=float("nan"))
+    with pycdf.CDF(str(tmp_path / "test_20250101_v0.0.0.cdf")) as cdf:
+        np.testing.assert_array_equal(cdf["signal"][...], [1, 3, 4])
+        np.testing.assert_array_equal(cdf["energy"][...], [10, 20])
+        assert np.isnan(cdf["calibration"][...])
+
+
+def test_changed_static_data_allowed_when_all_old_records_replaced(tmp_path):
+    write_cdf(tmp_path, [0, 1], [1, 2], energy=[10, 20])
+    write_cdf(tmp_path, [0, 1, 2], [3, 4, 5], energy=[10, 30])
+    with pycdf.CDF(str(tmp_path / "test_20250101_v0.0.0.cdf")) as cdf:
+        np.testing.assert_array_equal(cdf["signal"][...], [3, 4, 5])
+        np.testing.assert_array_equal(cdf["energy"][...], [10, 30])

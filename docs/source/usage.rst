@@ -65,7 +65,9 @@ When a record-varying variable is new to an existing file, define its scalar
 is available. A merge requiring missing or unrepresentable fill values fails
 without replacing the existing file. Merges also fail if existing variables are
 omitted or lack incoming data, variable definitions are incompatible, or record
-counts do not match.
+counts do not match. If any existing records are retained, non-record-varying
+data (including constants such as energy coordinates) must be unchanged;
+otherwise the merge fails rather than relabeling the old records.
 
 Documentation
 -------------

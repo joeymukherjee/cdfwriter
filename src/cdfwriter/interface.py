@@ -689,6 +689,23 @@ class CDFWriter(object):
                     keep_idx = sort_idx[len(sort_idx) - 1 - unique_idx]
                     old_records = keep_idx < len(old_times)
 
+                    if np.any(old_records):
+                       for name in cdf_old:
+                           if cdf_old[name].rv():
+                              continue
+                           old_data = np.asarray(cdf_old.raw_var(name)[...])
+                           new_data = np.asarray(cdf_new.raw_var(name)[...])
+                           if old_data.dtype.kind == 'c':
+                              equal = (np.array_equal(old_data.real, new_data.real, equal_nan=True) and
+                                       np.array_equal(old_data.imag, new_data.imag, equal_nan=True))
+                           elif old_data.dtype.kind == 'f':
+                              equal = np.array_equal(old_data, new_data, equal_nan=True)
+                           else:
+                              equal = np.array_equal(old_data, new_data)
+                           if not equal:
+                              raise ValueError("Cannot merge changed non-record-varying variable "
+                                               "with retained existing records: " + name)
+
                     for variable in self._variables:
                         if not variable['variance']:
                            continue
@@ -900,7 +917,8 @@ class CDFWriter(object):
         record-varying variable, surviving old records use its scalar FILLVAL.
         The merge fails without replacing the existing file if the fill value is
         needed but absent, records are misaligned, or existing variables would
-        be omitted from the new file.
+        be omitted from the new file. Non-record-varying data must be unchanged
+        when any existing records are retained.
         """
         if not isinstance(merge_if_exists, bool):
             raise TypeError('merge_if_exists parameter must be a bool')
