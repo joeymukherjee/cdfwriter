@@ -52,6 +52,23 @@ Coding conventions
 
     | ``from spacepy import pycdf``
 
+Merging existing files
+----------------------
+
+Call ``set_merge_if_exists(True)`` to merge records when the output file already
+exists. Records are sorted by the timing variable, and incoming records replace
+existing records with the same time. Record-varying variables must have one
+record per timing value.
+
+When a record-varying variable is new to an existing file, define its scalar
+``FILLVAL`` attribute to represent any retained old records for which no value
+is available. A merge requiring missing or unrepresentable fill values fails
+without replacing the existing file. Merges also fail if existing variables are
+omitted or lack incoming data, variable definitions are incompatible, or record
+counts do not match. If any existing records are retained, non-record-varying
+data (including constants such as energy coordinates) must be unchanged;
+otherwise the merge fails rather than relabeling the old records.
+
 Documentation
 -------------
 

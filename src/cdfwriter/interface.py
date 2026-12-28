@@ -659,44 +659,93 @@ class CDFWriter(object):
 
         if os.path.exists(full_path_final_cdf):
            if self._merge_if_exists:
-              cdf_old = pycdf.CDF(full_path_final_cdf)
-              cdf_new = pycdf.CDF(self._cdf_temp_name)
-              cdf_new.readonly(False)
-              if self._data:
-                 old_times = [np.datetime64 (x) for x in cdf_old[self._timing_variable_name]]
-                 times = [np.datetime64 (x) for x in times]
-                 epochs_combined = np.concatenate((old_times, times), axis=0)
-                 sort_idx = np.argsort(epochs_combined)
-                 epochs_sorted = epochs_combined[sort_idx]
+              with pycdf.CDF(full_path_final_cdf) as cdf_old, \
+                   pycdf.CDF(self._cdf_temp_name) as cdf_new:
+                 cdf_new.readonly(False)
+                 if self._data:
+                    missing = set(cdf_old.keys()) - set(cdf_new.keys())
+                    if missing:
+                       raise ValueError("Cannot merge: existing variables are not defined "
+                                        "in the new CDF: " + ", ".join(sorted(missing)))
+                    for name in cdf_old:
+                        old_var = cdf_old[name]
+                        new_var = cdf_new[name]
+                        if (old_var.type() != new_var.type() or
+                            old_var.rv() != new_var.rv() or
+                            old_var._dim_sizes() != new_var._dim_sizes() or
+                            old_var.dv() != new_var.dv() or
+                            old_var.nelems() != new_var.nelems()):
+                           raise ValueError("Cannot merge incompatible variable definitions: " + name)
+                        if name not in self._data and name not in self._constant_data:
+                           raise ValueError("Cannot merge existing variable without new data: " + name)
+                    old_times = [np.datetime64(x) for x in cdf_old[self._timing_variable_name]]
+                    times = [np.datetime64(x) for x in times]
+                    epochs_combined = np.concatenate((old_times, times), axis=0)
+                    sort_idx = np.argsort(epochs_combined, kind='stable')
+                    epochs_sorted = epochs_combined[sort_idx]
 
-# OLD DATA is used instead of NEW
-#                 _, unique_idx = np.unique(epochs_sorted, return_index=True)
-#                 keep_idx = sort_idx[unique_idx]
+                    # Keep the last occurrence, preferring new data at duplicate times.
+                    _, unique_idx = np.unique(epochs_sorted[::-1], return_index=True)
+                    keep_idx = sort_idx[len(sort_idx) - 1 - unique_idx]
+                    old_records = keep_idx < len(old_times)
 
-# NEW DATA is used instead of OLD
-                 _, unique_idx = np.unique(epochs_sorted[::-1], return_index=True)
-                 keep_idx = sort_idx[len(sort_idx) - 1 - unique_idx]
+                    if np.any(old_records):
+                       for name in cdf_old:
+                           if cdf_old[name].rv():
+                              continue
+                           old_data = np.asarray(cdf_old.raw_var(name)[...])
+                           new_data = np.asarray(cdf_new.raw_var(name)[...])
+                           if old_data.dtype.kind == 'c':
+                              equal = (np.array_equal(old_data.real, new_data.real, equal_nan=True) and
+                                       np.array_equal(old_data.imag, new_data.imag, equal_nan=True))
+                           elif old_data.dtype.kind == 'f':
+                              equal = np.array_equal(old_data, new_data, equal_nan=True)
+                           else:
+                              equal = np.array_equal(old_data, new_data)
+                           if not equal:
+                              raise ValueError("Cannot merge changed non-record-varying variable "
+                                               "with retained existing records: " + name)
 
-                 for variable in self._variables:
-                     if not variable['variance']:   # only merge time varying variables
-                        continue
-                     name = variable['name']
+                    for variable in self._variables:
+                        if not variable['variance']:
+                           continue
+                        name = variable['name']
+                        if name == self._timing_variable_name:
+                           continue
+                        if name not in self._data:
+                           continue
 
-                     if name not in self._data:
-                        continue
+                        new_data = cdf_new[name][...]
+                        if len(new_data) != len(times):
+                           raise ValueError("New record count does not match timing variable: " + name)
+                        merged = np.empty((len(keep_idx),) + new_data.shape[1:], dtype=new_data.dtype)
+                        merged[~old_records] = new_data[keep_idx[~old_records] - len(old_times)]
+                        if name in cdf_old:
+                           old_var = cdf_old[name]
+                           old_data = old_var[...]
+                           if len(old_data) != len(old_times):
+                              raise ValueError("Existing record count does not match timing variable: " + name)
+                           merged[old_records] = old_data[keep_idx[old_records]]
+                        elif np.any(old_records):
+                           if 'FILLVAL' not in cdf_new[name].attrs:
+                              raise ValueError("Cannot fill missing legacy records without FILLVAL: " + name)
+                           fill = np.asarray(cdf_new[name].attrs['FILLVAL'])
+                           if fill.ndim != 0:
+                              raise ValueError("FILLVAL must be scalar: " + name)
+                           try:
+                              with np.errstate(over='raise', invalid='raise'):
+                                 converted = np.asarray(fill, dtype=new_data.dtype).item()
+                              if new_data.dtype.kind in 'iuSU' and converted != fill.item():
+                                 raise ValueError("FILLVAL cannot be represented")
+                              if (new_data.dtype.kind == 'f' and converted == 0 and
+                                  fill.item() != 0):
+                                 raise ValueError("FILLVAL underflows")
+                           except (ValueError, TypeError, OverflowError, FloatingPointError) as err:
+                              raise ValueError("Invalid FILLVAL for variable: " + name) from err
+                           merged[old_records] = converted
+                        cdf_new[name] = merged
 
-                     try:
-                         data_combined = np.concatenate((cdf_old[name], self._data[name]), axis=0)
-                         # Apply merge index
-                         cdf_new[name] = data_combined[keep_idx]
-
-                     except ValueError as err:
-                         print("Can't add data ", self._data[name], \
-                                   "to variable", name, err)
-                     cdf_new[self._timing_variable_name] = epochs_combined[keep_idx]
-
-              cdf_old.close()
-              cdf_new.close()
+                    cdf_new[self._timing_variable_name] = epochs_combined[keep_idx]
            else:
               raise RuntimeError(full_path_final_cdf, 'already exists!')
 
@@ -862,7 +911,15 @@ class CDFWriter(object):
         self._timing_variable_name = timing_variable_name
 
     def set_merge_if_exists(self, merge_if_exists):
-    # Set this to true to never split the file based on six hours
+        """Enable merging by the timing variable when the output file exists.
+
+        Incoming records replace existing records at duplicate times. For a new
+        record-varying variable, surviving old records use its scalar FILLVAL.
+        The merge fails without replacing the existing file if the fill value is
+        needed but absent, records are misaligned, or existing variables would
+        be omitted from the new file. Non-record-varying data must be unchanged
+        when any existing records are retained.
+        """
         if not isinstance(merge_if_exists, bool):
             raise TypeError('merge_if_exists parameter must be a bool')
 
