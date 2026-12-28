@@ -1,3 +1,4 @@
+1.2.7 - Fixed bug when merging existing data
 1.2.6 - Fixed bug when tring to use get_last_filenames
 1.2.5 - Changed FORMAT to leave it off if no format string is given
 1.2.4 - Fixed for duplicate times

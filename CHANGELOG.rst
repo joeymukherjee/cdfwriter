@@ -5,6 +5,9 @@
    * - Version Number
      - Release Date
      - Changes Made
+   * - 1.2.7
+     - December 28, 2026
+     - Fixed for merging existing data
    * - 1.2.6
      - August 31, 2026
      - Fixed for using get_last_filenames
